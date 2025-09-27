@@ -15,7 +15,9 @@ CORS(app)
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024   
 UPLOAD_FOLDER = 'uploads'
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp'}
-GEMINI_API_KEY = ""
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+if not GEMINI_API_KEY:
+    raise RuntimeError("GEMINI_API_KEY environment variable not set.")
 MODEL_NAME = "gemini-2.5-flash-preview-05-20"
 
 # Create upload folder
@@ -132,7 +134,7 @@ def upload_image():
         return jsonify({'error': f'Server error: {str(e)}'}), 500
 
 # AI summarization and translation endpoint
-@app.route('/summarize', methods=['POST'])
+@app.route('/backend/summarize', methods=['POST'])
 def summarize_and_translate():
     data = request.get_json()
     raw_text = data.get('raw_text', '').strip()
