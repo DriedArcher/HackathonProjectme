@@ -15,8 +15,8 @@ CORS(app)
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024   
 UPLOAD_FOLDER = 'uploads'
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp'}
-GEMINI_API_KEY = ""
-MODEL_NAME = "gemini-2.5-flash-preview-05-20"
+GEMINI_API_KEY = "AIzaSyCVmm88dNVix9TGujNINefMYbKbL603yqk"
+MODEL_NAME = "gemini-1.5-flash-preview-0514"
 
 # Create upload folder
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -95,49 +95,79 @@ def status():
 
 # OCR endpoint
 @app.route('/upload', methods=['POST'])
-def upload_image():
+def upload_files():
+    print("Received request for /upload")
     try:
-        if 'image' not in request.files or request.files['image'].filename == '':
-            return jsonify({'error': 'No image provided'}), 400
+        if 'images' not in request.files:
+            print("Error: 'images' not in request.files")
+            return jsonify({'error': 'No image files provided'}), 400
 
-        file = request.files['image']
+        files = request.files.getlist('images')
+        print(f"Received {len(files)} files.")
 
-        if not allowed_file(file.filename):
-            return jsonify({'error': 'Invalid file type'}), 400
-                
-        filename = secure_filename(file.filename)
-        filepath = os.path.join(UPLOAD_FOLDER, filename)
-        file.save(filepath)
+        if not files or all(f.filename == '' for f in files):
+            print("Error: No selected files")
+            return jsonify({'error': 'No selected files'}), 400
+
+        all_raw_text = []
+        processed_files = 0
         
-        try:
-            image = Image.open(filepath)
-            raw_text = pytesseract.image_to_string(image)
-            simplified = simplify_parking_text(raw_text)
+        for file in files:
+            if file and allowed_file(file.filename):
+                filename = secure_filename(file.filename)
+                filepath = os.path.join(UPLOAD_FOLDER, filename)
+
+                try:
+                    print(f"Processing file: {filename}")
+                    file.save(filepath)
+                    print(f"File saved to: {filepath}")
+
+                    image = Image.open(filepath)
+                    print("Image opened with Pillow.")
+
+                    print("Calling pytesseract...")
+                    raw_text = pytesseract.image_to_string(image)
+                    print("pytesseract call finished.")
+
+                    all_raw_text.append(raw_text.strip())
+                    processed_files += 1
+                    print(f"Successfully processed {filename}")
+                except Exception as ocr_error:
+                    print(f"Could not process file {filename}: {ocr_error}")
+                finally:
+                    if os.path.exists(filepath):
+                        os.remove(filepath)
+                        print(f"Removed temporary file: {filepath}")
+
+        if processed_files == 0:
+            print("Error: None of the images could be processed")
+            return jsonify({'error': 'None of the images could be processed'}), 500
             
-            os.remove(filepath)
-            
-            return jsonify({
-                'success': True,
-                'raw_text': raw_text.strip(),
-                'simplified': simplified,
-                'message': 'Sign processed successfully'
-            })
-            
-        except Exception as ocr_error:
-            if os.path.exists(filepath):
-                os.remove(filepath)
-            return jsonify({'error': f'OCR failed: {str(ocr_error)}'}), 500
+        combined_text = "\\n\\n---\\n\\n".join(all_raw_text)
+        simplified = simplify_parking_text(combined_text)
+        print("Text combined and simplified. Sending response.")
+
+        return jsonify({
+            'success': True,
+            'raw_text': combined_text,
+            'simplified': simplified,
+            'message': f'{processed_files}/{len(files)} images processed successfully.'
+        })
             
     except Exception as e:
-        return jsonify({'error': f'Server error: {str(e)}'}), 500
+        print(f"An unexpected server error occurred in /upload: {str(e)}")
+        return jsonify({'error': f'An unexpected server error occurred: {str(e)}'}), 500
 
 # AI summarization and translation endpoint
 @app.route('/summarize', methods=['POST'])
 def summarize_and_translate():
+    print("Received request for /summarize")
     data = request.get_json()
     raw_text = data.get('raw_text', '').strip()
+    print(f"Raw text received: {raw_text[:100]}...") # Log first 100 chars
 
     if not raw_text:
+        print("Error: No raw text provided.")
         return jsonify({
             "error": "No text provided for summarization. Please provide text extracted from the parking sign.",
         }), 400
@@ -156,10 +186,13 @@ def summarize_and_translate():
         "systemInstruction": {"parts": [{"text": summary_system_prompt}]}
     }
 
+    print("Calling Gemini API for summarization...")
     summary_text, sources = _call_gemini_api(summary_payload, is_grounded=True)
+    print(f"Gemini summary response: {summary_text}")
 
     if not summary_text:
         error_message = "Failed to generate summary from the text using the AI service."
+        print(f"Error: {error_message}")
         return jsonify({"error": error_message}), 500
 
     # Translation with structured JSON output
@@ -185,17 +218,22 @@ def summarize_and_translate():
         }
     }
 
+    print("Calling Gemini API for translation...")
     translation_json_str, _ = _call_gemini_api(translation_payload, is_grounded=False)
-    
+    print(f"Gemini translation response: {translation_json_str}")
+
     translations = {}
     if translation_json_str:
         try:
             translations = json.loads(translation_json_str)
         except json.JSONDecodeError:
+            print("Error: JSONDecodeError from translation response.")
             translations = {'es': 'Translation error (JSON parse failed).', 'fr': 'Erreur de traduction (JSON parse failed).'}
     else:
+         print("Warning: Translation unavailable.")
          translations = {'es': 'Translation unavailable.', 'fr': 'Traduction indisponible.'}
 
+    print("Successfully processed /summarize request.")
     return jsonify({
         "summary": summary_text,
         "translation_es": translations.get('es', "Translation unavailable."),

@@ -1,0 +1,6 @@
+Flask
+Flask-Cors
+pytesseract
+Pillow
+requests
+google-generativeai
